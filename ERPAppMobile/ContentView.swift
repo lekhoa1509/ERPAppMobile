@@ -8,14 +8,34 @@
 import SwiftUI
 
 struct ContentView: View {
+    @AppStorage("remember_me") private var rememberMe = false
+    @State private var isAuthenticated = false
+
     var body: some View {
-        VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
+        Group {
+            if isAuthenticated {
+                HomeView {
+                    isAuthenticated = false
+                }
+            } else {
+                LoginView {
+                    isAuthenticated = true
+                }
+            }
         }
-        .padding()
+        .task {
+            syncAuthenticationState()
+        }
+    }
+
+    private func syncAuthenticationState() {
+        guard rememberMe else {
+            KeychainService.shared.deleteToken()
+            isAuthenticated = false
+            return
+        }
+
+        isAuthenticated = KeychainService.shared.readToken() != nil
     }
 }
 
