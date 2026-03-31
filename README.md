@@ -1,73 +1,83 @@
 # ERPAppMobile
 
-Ứng dụng iOS viết bằng SwiftUI để đăng nhập vào hệ thống ERP/1C, lưu JWT bằng Keychain, xem dashboard điều hành và đọc báo cáo HTML từ Node.js gateway kết nối 1C.
+Ứng dụng iOS viết bằng SwiftUI theo hướng ERP mobile demo. Project hiện dùng fake data để mô phỏng luồng đăng nhập, dashboard, báo cáo, đơn hàng và khách hàng, phù hợp để dựng giao diện và quy trình trước khi nối API thật.
 
-## Chức năng chính
+## Tính năng hiện có
 
-- Đăng nhập qua `POST /api/login`
-- Lưu token bằng `Keychain`
-- Tự động đăng nhập nếu bật ghi nhớ phiên
-- Dashboard ERP với dữ liệu từ `GET /api/dashboard`
-- Mục báo cáo riêng, gọi `GET /api/reports/:methodName`
-- Hỗ trợ refresh thủ công và kéo xuống để tải lại dữ liệu
+- Đăng nhập demo bằng SwiftUI
+- Lưu token bằng Keychain
+- Ghi nhớ phiên và tự động vào app nếu còn token
+- Dashboard điều hành dạng mobile
+- Trung tâm báo cáo với HTML reader, zoom, reload và share
+- Danh sách đơn hàng
+- Tạo mới, chỉnh sửa, xóa đơn hàng
+- Chọn sản phẩm, detail sản phẩm và mã khuyến mãi trong đơn
+- Bộ lọc đơn hàng theo ngày và trạng thái
+- Module khách hàng với tìm kiếm, lọc và màn chi tiết
+- Menu ERP mở rộng để preview thêm các module cần có trên mobile
 
-## Cấu trúc chính
+## Tài khoản demo
+
+- `demo / 123456`
+- `admin / 123456`
+- `planner / 123456`
+
+## Cấu trúc project
 
 ```text
 ERPAppMobile/
-├── ERPAppMobile/
-│   ├── APIService.swift
-│   ├── AuthViewModel.swift
+├── App/
 │   ├── ContentView.swift
-│   ├── HomeView.swift
-│   ├── KeychainService.swift
-│   ├── LoginView.swift
-│   └── ReportView.swift
-└── node-api/
-    ├── server.js
-    ├── reportRoutes.js
-    └── package.json
+│   └── ERPAppMobileApp.swift
+├── Features/
+│   ├── Auth/
+│   │   ├── AuthViewModel.swift
+│   │   └── LoginView.swift
+│   ├── Customers/
+│   │   └── CustomersView.swift
+│   ├── Dashboard/
+│   │   └── HomeView.swift
+│   ├── Orders/
+│   │   ├── CreateOrderView.swift
+│   │   └── OrdersView.swift
+│   └── Reports/
+│       └── ReportView.swift
+├── Models/
+│   └── DemoModels.swift
+├── Security/
+│   └── KeychainService.swift
+├── Services/
+│   └── APIService.swift
+└── ERPAppMobile/
+    └── Assets.xcassets
 ```
 
-## Yêu cầu
+## Module ERP hiện có
 
-- Xcode
-- iOS Simulator hoặc thiết bị iPhone
-- Node.js 18+
+- `Tổng quan`: dashboard sản xuất và điều hành mẫu
+- `Báo cáo`: đọc báo cáo HTML demo trên mobile
+- `Đơn hàng`: danh sách đơn, thêm/sửa/xóa, line items
+- `Khách hàng`: danh sách khách, công nợ, liên hệ, lịch sử đơn gần đây
 
-## Chạy iOS app
+## Module preview trong menu
 
-1. Mở `ERPAppMobile.xcodeproj` trong Xcode.
-2. Chọn simulator hoặc thiết bị.
-3. Build và Run app.
+- `Tồn kho`
+- `Kho vận`
+- `Phê duyệt`
+- `Mua hàng`
+- `Tài chính`
 
-## Chạy Node.js gateway
+Các mục này hiện đang là preview để định hướng phạm vi ERP mobile trước khi triển khai chi tiết.
 
-```bash
-cd node-api
-npm install
-npm start
-```
+## Chạy project
 
-Tạo file `.env` trong `node-api/` với các biến tối thiểu:
+1. Mở project trong Xcode.
+2. Chọn simulator hoặc thiết bị iPhone.
+3. Build và Run.
 
-```env
-PORT=3000
-URL_1C=https://your-1c-host/hs/auth
-URL_1C_REPORT=https://your-1c-host/hs/APISalesOrder
-USER_1C=your_1c_user
-PASS_1C=your_1c_password
-JWT_SECRET=your_jwt_secret
-```
+## Ghi chú kỹ thuật
 
-## API đang dùng
-
-- `POST /api/login`
-- `GET /api/dashboard`
-- `GET /api/reports/:methodName?from=YYYY-MM-DD&to=YYYY-MM-DD`
-
-## Ghi chú
-
-- Không commit `.env`
-- Không commit `node_modules`
-- Nếu test trên iPhone thật, đổi `localhost` trong app thành IP LAN của máy chạy Node.js
+- App hiện không phụ thuộc backend thật.
+- Dữ liệu được sinh trong `APIService.swift`.
+- Token demo vẫn được lưu trong Keychain để giữ luồng auth giống app production.
+- Nếu chuyển sang API thật sau này, nên tách model dùng chung khỏi `APIService.swift` và nối lại từng module theo feature.

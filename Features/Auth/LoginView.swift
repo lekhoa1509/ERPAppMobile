@@ -26,18 +26,8 @@ struct LoginView: View {
                 )
                 .ignoresSafeArea()
 
-                Circle()
-                    .fill(Color.white.opacity(0.12))
-                    .frame(width: 220, height: 220)
-                    .offset(x: 120, y: -280)
-
-                Circle()
-                    .fill(Color.white.opacity(0.08))
-                    .frame(width: 260, height: 260)
-                    .offset(x: -150, y: -180)
-
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 28) {
+                    VStack(alignment: .leading, spacing: 26) {
                         headerSection
                         loginCard
                     }
@@ -66,23 +56,22 @@ struct LoginView: View {
                         .font(.title.bold())
                         .foregroundStyle(.white)
 
-                    Text("Cổng truy cập doanh nghiệp")
+                    Text("Bản demo nội bộ")
                         .font(.subheadline)
                         .foregroundStyle(Color.white.opacity(0.78))
                 }
             }
 
-            Text("Quản lý vận hành, dữ liệu và quy trình nội bộ trên một giao diện đăng nhập bảo mật, rõ ràng và phù hợp môi trường doanh nghiệp.")
+            Text("Luồng đăng nhập hiện dùng fake API để demo giao diện, điều hướng và tạo đơn hàng trước khi nối ERP thật.")
                 .font(.subheadline)
                 .foregroundStyle(Color.white.opacity(0.86))
                 .lineSpacing(4)
 
             HStack(spacing: 10) {
-                EnterpriseBadge(title: "Bảo mật JWT", systemImage: "checkmark.shield")
-                EnterpriseBadge(title: "Kết nối 1C", systemImage: "arrow.trianglehead.2.clockwise")
+                EnterpriseBadge(title: "demo / 123456", systemImage: "person.crop.circle.badge.checkmark")
+                EnterpriseBadge(title: "JWT trong Keychain", systemImage: "lock.shield")
             }
         }
-        .padding(.top, 8)
     }
 
     private var loginCard: some View {
@@ -92,7 +81,7 @@ struct LoginView: View {
                     .font(.title2.bold())
                     .foregroundStyle(Color(red: 0.08, green: 0.15, blue: 0.26))
 
-                Text("Sử dụng tài khoản ERP được cấp để truy cập dữ liệu doanh nghiệp.")
+                Text("Dùng tài khoản demo để xem dashboard, báo cáo và module tạo đơn hàng.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -100,14 +89,14 @@ struct LoginView: View {
             VStack(spacing: 14) {
                 InputField(
                     title: "Tài khoản",
-                    placeholder: "Nhập mã nhân viên hoặc email",
+                    placeholder: "demo hoặc admin",
                     systemImage: "person.crop.circle",
                     text: $viewModel.username
                 )
 
                 SecureInputField(
                     title: "Mật khẩu",
-                    placeholder: "Nhập mật khẩu đăng nhập",
+                    placeholder: "123456",
                     systemImage: "lock.circle",
                     text: $viewModel.password
                 )
@@ -161,7 +150,7 @@ struct LoginView: View {
                             .font(.headline)
                     }
 
-                    Text(viewModel.isLoading ? "Đang xác thực..." : "Đăng nhập vào ERP")
+                    Text(viewModel.isLoading ? "Đang xác thực..." : "Vào hệ thống demo")
                         .font(.headline)
                         .fontWeight(.semibold)
                 }
@@ -185,14 +174,9 @@ struct LoginView: View {
 
             Divider()
 
-            HStack(spacing: 12) {
-                Image(systemName: "lock.badge.clock")
-                    .foregroundStyle(Color(red: 0.06, green: 0.35, blue: 0.60))
-
-                Text("Phiên đăng nhập sẽ được lưu trên thiết bị để tự động vào màn hình Home ở lần mở tiếp theo.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            Text("Tài khoản mẫu: `demo`, `admin`, `planner`. Mật khẩu chung: `123456`.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
         .padding(22)
         .background(Color.white.opacity(0.96))
@@ -239,6 +223,7 @@ private struct InputField: View {
 
                 TextField(placeholder, text: $text)
                     .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 15)
@@ -284,5 +269,5 @@ private struct SecureInputField: View {
 }
 
 #Preview {
-    LoginView { }
+    LoginView(onLoginSuccess: {})
 }
