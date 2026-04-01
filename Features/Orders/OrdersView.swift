@@ -8,8 +8,12 @@
 import SwiftUI
 
 struct OrdersView: View {
+    @AppStorage("offline_mode_enabled") private var offlineModeEnabled = false
+
+    @State private var connectivityMonitor = ConnectivityMonitor.shared
     @State private var orders: [DemoSalesOrder] = []
     @State private var isLoading = false
+    @State private var isSyncingOffline = false
     @State private var errorMessage = ""
     @State private var isShowingCreateSheet = false
     @State private var editingOrder: DemoSalesOrder?
@@ -17,15 +21,25 @@ struct OrdersView: View {
     @State private var selectedStatus: OrderFilterStatus = .all
     @State private var selectedDate = Date()
     @State private var isDateFilterEnabled = false
+    @State private var shouldPromptDraftRestore = false
+    @State private var restoredDraftSnapshot: StoredSalesOrderDraft?
 
     private let apiService = APIService()
 
     private var filteredOrders: [DemoSalesOrder] {
-        orders.filter { order in
-            let matchesStatus = selectedStatus.matches(order.status)
-            let matchesDate = !isDateFilterEnabled || Calendar.current.isDate(order.createdDate, inSameDayAs: selectedDate)
-            return matchesStatus && matchesDate
-        }
+        orders
+            .filter { order in
+                let matchesStatus = selectedStatus.matches(order.status)
+                let matchesDate = !isDateFilterEnabled || Calendar.current.isDate(order.createdDate, inSameDayAs: selectedDate)
+                return matchesStatus && matchesDate
+            }
+            .sorted { lhs, rhs in
+                if lhs.priority.sortRank != rhs.priority.sortRank {
+                    return lhs.priority.sortRank < rhs.priority.sortRank
+                }
+
+                return lhs.createdDate > rhs.createdDate
+            }
     }
 
     var body: some View {
@@ -37,6 +51,9 @@ struct OrdersView: View {
         .task {
             guard orders.isEmpty else { return }
             await loadOrders()
+            if connectivityMonitor.isConnected, SalesOrderDraftStore.shared.loadDraft() != nil {
+                shouldPromptDraftRestore = true
+            }
         }
         .sheet(isPresented: $isShowingCreateSheet) {
             CreateOrderView { newOrder in
@@ -50,6 +67,18 @@ struct OrdersView: View {
                 if let index = orders.firstIndex(where: { $0.orderNumber == order.orderNumber }) {
                     orders[index] = updatedOrder
                 }
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(item: Binding(
+            get: { restoredDraftSnapshot.map(RestoredDraftWrapper.init(snapshot:)) },
+            set: { restoredDraftSnapshot = $0?.snapshot }
+        )) { wrapper in
+            CreateOrderView(initialDraftSnapshot: wrapper.snapshot) { newOrder in
+                orders.insert(newOrder, at: 0)
+                SalesOrderDraftStore.shared.clearDraft()
+                restoredDraftSnapshot = nil
             }
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -68,6 +97,24 @@ struct OrdersView: View {
             }
         } message: {
             Text("Bạn có chắc muốn xóa đơn \(pendingDeleteOrder?.orderNumber ?? "") không?")
+        }
+        .alert("Mạng đã trở lại", isPresented: $shouldPromptDraftRestore) {
+            Button("Để sau", role: .cancel) { }
+            Button("Tiếp tục đơn cũ") {
+                restoredDraftSnapshot = SalesOrderDraftStore.shared.loadDraft()
+            }
+        } message: {
+            if let draft = SalesOrderDraftStore.shared.loadDraft() {
+                Text("Đã tìm thấy bản nháp của \(draft.customerName.isEmpty ? "đơn chưa đặt tên" : draft.customerName). Bạn có muốn mở lại để tiếp tục lên đơn không?")
+            } else {
+                Text("Có bản nháp đang chờ khôi phục.")
+            }
+        }
+        .onChange(of: connectivityMonitor.isConnected) { oldValue, newValue in
+            guard oldValue != newValue else { return }
+            if newValue, SalesOrderDraftStore.shared.loadDraft() != nil {
+                shouldPromptDraftRestore = true
+            }
         }
     }
 
@@ -102,8 +149,33 @@ struct OrdersView: View {
 
             HStack(spacing: 10) {
                 OrderStatBadge(title: "\(orders.count) đơn", color: Color(red: 0.05, green: 0.41, blue: 0.61))
+                OrderStatBadge(title: "\(orders.filter { $0.isOfflinePending }.count) chờ sync", color: Color(red: 0.92, green: 0.54, blue: 0.15))
+                OrderStatBadge(title: "\(orders.filter { $0.priority == .urgent }.count) đơn gấp", color: Color(red: 0.84, green: 0.24, blue: 0.18))
                 OrderStatBadge(title: "\(orders.filter { $0.status == .processing }.count) đang xử lý", color: Color(red: 0.92, green: 0.54, blue: 0.15))
                 OrderStatBadge(title: "\(orders.filter { $0.status == .approved }.count) đã duyệt", color: Color(red: 0.17, green: 0.61, blue: 0.39))
+            }
+
+            HStack(spacing: 12) {
+                Toggle("Offline mode", isOn: $offlineModeEnabled)
+                    .tint(Color(red: 0.92, green: 0.54, blue: 0.15))
+
+                if orders.contains(where: \.isOfflinePending) {
+                    Button {
+                        Task {
+                            await syncOfflineOrders()
+                        }
+                    } label: {
+                        Label(isSyncingOffline ? "Đang sync..." : "Sync lại", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(Color(red: 0.17, green: 0.61, blue: 0.39))
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSyncingOffline)
+                }
             }
         }
         .padding(20)
@@ -215,10 +287,36 @@ struct OrdersView: View {
 
         do {
             orders = try await apiService.fetchOrderList()
+            let queuedOrders = OfflineOrderQueueStore.shared.loadRecords().map { $0.asDemoSalesOrder() }
+            orders = mergeOrders(primary: queuedOrders, secondary: orders)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
+
+    @MainActor
+    private func syncOfflineOrders() async {
+        guard !isSyncingOffline else { return }
+        isSyncingOffline = true
+        defer { isSyncingOffline = false }
+
+        do {
+            let syncedOrders = try await OfflineOrderQueueStore.shared.syncAll()
+            orders.removeAll { $0.isOfflinePending }
+            orders = mergeOrders(primary: syncedOrders, secondary: orders)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func mergeOrders(primary: [DemoSalesOrder], secondary: [DemoSalesOrder]) -> [DemoSalesOrder] {
+        primary + secondary
+    }
+}
+
+private struct RestoredDraftWrapper: Identifiable {
+    let id = UUID()
+    let snapshot: StoredSalesOrderDraft
 }
 
 private struct DemoOrderCard: View {
@@ -226,8 +324,46 @@ private struct DemoOrderCard: View {
     let onEdit: () -> Void
     let onDelete: () -> Void
 
+    private var isUrgent: Bool {
+        order.priority == .urgent
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if order.isOfflinePending {
+                HStack(spacing: 8) {
+                    Image(systemName: "icloud.slash")
+                        .font(.caption.weight(.bold))
+                    Text("Đơn offline chờ sync")
+                        .font(.caption.weight(.bold))
+                    Spacer()
+                    Text("Draft")
+                        .font(.caption2.weight(.bold))
+                }
+                .foregroundStyle(Color(red: 0.92, green: 0.54, blue: 0.15))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color(red: 1.0, green: 0.97, blue: 0.91))
+                .clipShape(Capsule())
+            }
+
+            if order.priority != .normal {
+                HStack(spacing: 8) {
+                    Image(systemName: order.priority.iconName)
+                        .font(.caption.weight(.bold))
+                    Text(order.priority.highlightTitle)
+                        .font(.caption.weight(.bold))
+                    Spacer()
+                    Text(order.priority.title)
+                        .font(.caption2.weight(.bold))
+                }
+                .foregroundStyle(order.priority.color)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(order.priority.color.opacity(isUrgent ? 0.16 : 0.12))
+                .clipShape(Capsule())
+            }
+
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(order.orderNumber)
@@ -241,12 +377,21 @@ private struct DemoOrderCard: View {
 
                 Spacer()
 
+                Text(order.status.title)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(order.status.color)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(order.status.color.opacity(0.12))
+                    .clipShape(Capsule())
+
                 HStack(spacing: 8) {
                     Button(action: onEdit) {
                         Image(systemName: "square.and.pencil")
                             .foregroundStyle(Color(red: 0.05, green: 0.41, blue: 0.61))
                     }
                     .buttonStyle(.plain)
+                    .disabled(order.isOfflinePending)
 
                     Button(role: .destructive, action: onDelete) {
                         Image(systemName: "trash")
@@ -281,7 +426,12 @@ private struct DemoOrderCard: View {
             }
         }
         .padding(16)
-        .background(Color(red: 0.97, green: 0.98, blue: 1.0))
+        .background(order.priority.accentBackground)
+        .overlay {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(order.priority.color.opacity(isUrgent ? 0.55 : 0.22), lineWidth: isUrgent ? 2 : 1)
+        }
+        .shadow(color: isUrgent ? order.priority.color.opacity(0.16) : .clear, radius: 12, x: 0, y: 6)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 

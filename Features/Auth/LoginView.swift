@@ -69,6 +69,8 @@ struct LoginView: View {
 
             HStack(spacing: 10) {
                 EnterpriseBadge(title: "demo / 123456", systemImage: "person.crop.circle.badge.checkmark")
+                EnterpriseBadge(title: "demo = Warehouse", systemImage: "shippingbox")
+                EnterpriseBadge(title: "admin / planner = Manager", systemImage: "person.badge.key")
                 EnterpriseBadge(title: "JWT trong Keychain", systemImage: "lock.shield")
             }
         }
@@ -81,7 +83,7 @@ struct LoginView: View {
                     .font(.title2.bold())
                     .foregroundStyle(Color(red: 0.08, green: 0.15, blue: 0.26))
 
-                Text("Dùng tài khoản demo để xem dashboard, báo cáo và module tạo đơn hàng.")
+                    Text("Dùng tài khoản demo để xem dashboard, báo cáo, mua hàng và sự khác nhau giữa Warehouse Staff với Manager.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -174,7 +176,7 @@ struct LoginView: View {
 
             Divider()
 
-            Text("Tài khoản mẫu: `demo`, `admin`, `planner`. Mật khẩu chung: `123456`.")
+            Text("Tài khoản mẫu: `demo` = Warehouse Staff, `admin` / `planner` = Manager. Mật khẩu chung: `123456`.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }

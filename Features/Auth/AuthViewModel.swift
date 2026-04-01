@@ -13,6 +13,7 @@ import Observation
 final class AuthViewModel {
     private enum StorageKey {
         static let rememberMe = "remember_me"
+        static let currentRole = "current_role"
     }
 
     var username = "demo"
@@ -45,7 +46,9 @@ final class AuthViewModel {
                 username: username.trimmingCharacters(in: .whitespacesAndNewlines),
                 password: password
             )
+            let role: AppRole = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "demo" ? .warehouseStaff : .manager
             UserDefaults.standard.set(rememberMe, forKey: StorageKey.rememberMe)
+            UserDefaults.standard.set(role.rawValue, forKey: StorageKey.currentRole)
             try KeychainService.shared.saveToken(token)
             return true
         } catch let error as APIServiceError {

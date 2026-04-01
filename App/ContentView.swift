@@ -31,6 +31,7 @@ struct ContentView: View {
     private func syncAuthenticationState() {
         guard rememberMe else {
             KeychainService.shared.deleteToken()
+            UserDefaults.standard.set(AppRole.warehouseStaff.rawValue, forKey: "current_role")
             isAuthenticated = false
             return
         }

@@ -9,10 +9,13 @@ import SwiftUI
 
 struct CreateOrderView: View {
     let initialOrder: DemoSalesOrder?
+    let initialDraftSnapshot: StoredSalesOrderDraft?
     let onOrderCreated: ((DemoSalesOrder) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("offline_mode_enabled") private var offlineModeEnabled = false
 
+    @State private var connectivityMonitor = ConnectivityMonitor.shared
     @State private var customerName = ""
     @State private var projectName = ""
     @State private var poReference = ""
@@ -25,11 +28,17 @@ struct CreateOrderView: View {
     @State private var errorMessage = ""
     @State private var createdOrder: CreatedOrderResult?
     @State private var isShowingLineSheet = false
+    @State private var didApplyInitialDraft = false
 
     private let apiService = APIService()
 
-    init(initialOrder: DemoSalesOrder? = nil, onOrderCreated: ((DemoSalesOrder) -> Void)? = nil) {
+    init(
+        initialOrder: DemoSalesOrder? = nil,
+        initialDraftSnapshot: StoredSalesOrderDraft? = nil,
+        onOrderCreated: ((DemoSalesOrder) -> Void)? = nil
+    ) {
         self.initialOrder = initialOrder
+        self.initialDraftSnapshot = initialDraftSnapshot
         self.onOrderCreated = onOrderCreated
         _customerName = State(initialValue: initialOrder?.customerName ?? "")
         _projectName = State(initialValue: initialOrder?.projectName ?? "")
@@ -54,6 +63,7 @@ struct CreateOrderView: View {
             if products.isEmpty {
                 products = await apiService.fetchProductCatalog()
             }
+            applyInitialDraftIfNeeded()
         }
         .sheet(isPresented: $isShowingLineSheet) {
             OrderLineEditorSheet(
@@ -121,6 +131,9 @@ struct CreateOrderView: View {
                 InfoBadge(title: "Ngày \(deliveryDate.formatted(date: .abbreviated, time: .omitted))")
                 InfoBadge(title: "Ưu tiên \(priority.title)")
                 InfoBadge(title: orderItems.isEmpty ? "Chưa có dòng hàng" : "\(orderItems.count) dòng hàng")
+                if offlineModeEnabled {
+                    InfoBadge(title: "Offline mode")
+                }
             }
         }
         .padding(20)
@@ -231,6 +244,9 @@ struct CreateOrderView: View {
                 .lineLimit(4, reservesSpace: true)
                 .textFieldStyle(.roundedBorder)
 
+            Toggle("Tạo đơn offline, sync sau", isOn: $offlineModeEnabled)
+                .tint(Color(red: 0.92, green: 0.54, blue: 0.15))
+
             VStack(spacing: 12) {
                 SummaryRow(title: "Số dòng hàng", value: "\(orderItems.count)")
                 SummaryRow(title: "Tổng số lượng", value: "\(totalUnits)")
@@ -269,6 +285,12 @@ struct CreateOrderView: View {
                 .background(Color(red: 0.93, green: 0.98, blue: 0.95))
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
+
+            if !connectivityMonitor.isConnected && !offlineModeEnabled {
+                Text("Mất kết nối mạng. Nếu bấm lưu lúc này, app sẽ tự lưu bản nháp và hỏi khôi phục khi mạng quay lại.")
+                    .font(.caption)
+                    .foregroundStyle(Color(red: 0.92, green: 0.54, blue: 0.15))
+            }
         }
         .padding(20)
         .background(Color.white.opacity(0.94))
@@ -303,11 +325,59 @@ struct CreateOrderView: View {
         errorMessage = ""
         defer { isSubmitting = false }
 
+        let projectValue = projectName.isEmpty ? poReference : projectName
+        let referenceValue = poReference.isEmpty ? projectValue : poReference
+
+        if offlineModeEnabled {
+            let record = OfflineOrderQueueStore.shared.enqueue(
+                customerName: customerName,
+                projectName: projectValue,
+                referenceCode: referenceValue,
+                createdDate: deliveryDate,
+                priority: priority,
+                notes: notes,
+                items: orderItems
+            )
+            createdOrder = CreatedOrderResult(
+                orderNumber: record.orderNumber,
+                submittedAt: Date(),
+                totalAmount: record.totalAmount,
+                approvalNote: "Đơn đã lưu offline, sẽ sync khi bạn bấm đồng bộ từ danh sách đơn hàng."
+            )
+            onOrderCreated?(
+                record.asDemoSalesOrder()
+            )
+            if onOrderCreated != nil {
+                dismiss()
+            }
+            return
+        }
+
+        if !connectivityMonitor.isConnected {
+            SalesOrderDraftStore.shared.saveDraft(
+                customerName: customerName,
+                projectName: projectValue,
+                referenceCode: referenceValue,
+                deliveryDate: deliveryDate,
+                priority: priority,
+                notes: notes,
+                items: orderItems
+            )
+            createdOrder = CreatedOrderResult(
+                orderNumber: initialOrder?.orderNumber ?? "DRAFT-\(Int.random(in: 200 ... 999))",
+                submittedAt: Date(),
+                totalAmount: totalAmount,
+                approvalNote: "Mất mạng khi lưu. App đã cất bản nháp và sẽ hỏi khôi phục khi có mạng lại."
+            )
+            dismiss()
+            return
+        }
+
         do {
             let result = try await apiService.createOrder(
                 SalesOrderDraft(
                     customerName: customerName,
-                    projectName: projectName.isEmpty ? poReference : projectName,
+                    projectName: projectValue,
                     deliveryDate: deliveryDate,
                     priority: priority,
                     notes: notes,
@@ -334,14 +404,47 @@ struct CreateOrderView: View {
                     itemCount: orderItems.count,
                     priority: priority,
                     notes: notes,
-                    items: orderItems
+                    items: orderItems,
+                    isOfflinePending: false
                 )
             )
+            SalesOrderDraftStore.shared.clearDraft()
             if onOrderCreated != nil {
                 dismiss()
             }
         } catch {
+            SalesOrderDraftStore.shared.saveDraft(
+                customerName: customerName,
+                projectName: projectValue,
+                referenceCode: referenceValue,
+                deliveryDate: deliveryDate,
+                priority: priority,
+                notes: notes,
+                items: orderItems
+            )
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func applyInitialDraftIfNeeded() {
+        guard !didApplyInitialDraft, let initialDraftSnapshot else { return }
+        didApplyInitialDraft = true
+        customerName = initialDraftSnapshot.customerName
+        projectName = initialDraftSnapshot.projectName
+        poReference = initialDraftSnapshot.referenceCode
+        deliveryDate = initialDraftSnapshot.deliveryDate
+        priority = OrderPriority(rawValue: initialDraftSnapshot.priority) ?? .normal
+        notes = initialDraftSnapshot.notes
+        orderItems = initialDraftSnapshot.items.compactMap { item in
+            guard
+                let product = products.first(where: { $0.code == item.productCode }),
+                let detail = product.details.first(where: { $0.code == item.detailCode })
+            else {
+                return nil
+            }
+
+            let promo = product.promoCodes.first(where: { $0.code == item.promoCode })
+            return SalesOrderItem(product: product, detail: detail, promoCode: promo, quantity: item.quantity)
         }
     }
 

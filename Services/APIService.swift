@@ -6,6 +6,8 @@
 //
 
 import Foundation
+import Network
+import Observation
 import SwiftUI
 
 protocol APIServiceProtocol {
@@ -14,6 +16,8 @@ protocol APIServiceProtocol {
     func fetchReport(type: ReportType, from: Date, to: Date) async throws -> ReportDocument
     func fetchOrderList() async throws -> [DemoSalesOrder]
     func fetchCustomers() async throws -> [Customer]
+    func fetchInventoryStocks() async throws -> [InventoryStockItem]
+    func fetchWarehouseTransactions() async throws -> [WarehouseTransaction]
     func fetchProductCatalog() async -> [DemoProduct]
     func createOrder(_ draft: SalesOrderDraft) async throws -> CreatedOrderResult
 }
@@ -218,7 +222,8 @@ struct APIService: APIServiceProtocol {
                 itemCount: 4,
                 priority: .strategic,
                 notes: "Ưu tiên giao đợt đầu cho khách hàng chiến lược.",
-                items: sampleOrderItems()
+                items: sampleOrderItems(),
+                isOfflinePending: false
             ),
             DemoSalesOrder(
                 orderNumber: "SO-100198",
@@ -232,7 +237,8 @@ struct APIService: APIServiceProtocol {
                 itemCount: 3,
                 priority: .normal,
                 notes: "Đơn cấp bổ sung cho line lắp ráp ca tối.",
-                items: Array(sampleOrderItems().prefix(2))
+                items: Array(sampleOrderItems().prefix(2)),
+                isOfflinePending: false
             ),
             DemoSalesOrder(
                 orderNumber: "SO-100176",
@@ -246,7 +252,8 @@ struct APIService: APIServiceProtocol {
                 itemCount: 5,
                 priority: .urgent,
                 notes: "Theo dõi sát lịch giao vì liên quan batch xuất khẩu.",
-                items: Array(sampleOrderItems().suffix(2))
+                items: Array(sampleOrderItems().suffix(2)),
+                isOfflinePending: false
             )
         ]
     }
@@ -333,6 +340,27 @@ struct APIService: APIServiceProtocol {
                     CustomerOrderSnapshot(orderNumber: "SO-099820", date: Calendar.current.date(byAdding: .day, value: -14, to: Date()) ?? Date(), totalAmount: 4_890_000, statusTitle: "Approved")
                 ]
             )
+        ]
+    }
+
+    func fetchInventoryStocks() async throws -> [InventoryStockItem] {
+        try await Task.sleep(for: .milliseconds(360))
+
+        return [
+            InventoryStockItem(code: "MAT-001", name: "Nhựa ABS hạt", warehouse: "Main", availableQuantity: 4, reorderPoint: 12, unit: "bao", status: .critical, lastUpdated: "08:45", note: "Cần lên phiếu mua bổ sung trong ngày."),
+            InventoryStockItem(code: "MAT-002", name: "Bộ vít M4", warehouse: "Main", availableQuantity: 12, reorderPoint: 20, unit: "hộp", status: .warning, lastUpdated: "09:10", note: "Tiêu hao tăng do line lắp ráp A."),
+            InventoryStockItem(code: "FG-014", name: "Module đóng gói", warehouse: "Production", availableQuantity: 56, reorderPoint: 30, unit: "thùng", status: .healthy, lastUpdated: "09:20", note: "Đủ đáp ứng kế hoạch 2 ngày."),
+            InventoryStockItem(code: "MAT-019", name: "Tem QR kiểm định", warehouse: "Production", availableQuantity: 28, reorderPoint: 15, unit: "cuộn", status: .healthy, lastUpdated: "08:35", note: "Theo dõi bổ sung theo tuần.")
+        ]
+    }
+
+    func fetchWarehouseTransactions() async throws -> [WarehouseTransaction] {
+        try await Task.sleep(for: .milliseconds(380))
+
+        return [
+            WarehouseTransaction(documentNumber: "NK-240318-01", title: "Nhập nhựa ABS hạt", type: .receipt, fromWarehouse: "Nhà cung cấp", toWarehouse: "Main", lineCount: 3, operatorName: "Lê Tuấn Anh", timeLabel: "08:30"),
+            WarehouseTransaction(documentNumber: "XK-240318-05", title: "Xuất vật tư cho line A", type: .issue, fromWarehouse: "Main", toWarehouse: "Production", lineCount: 5, operatorName: "Nguyễn Gia Huy", timeLabel: "09:15"),
+            WarehouseTransaction(documentNumber: "CK-240318-02", title: "Chuyển kho thành phẩm", type: .transfer, fromWarehouse: "Production", toWarehouse: "Finished Goods", lineCount: 2, operatorName: "Trần Quốc Bảo", timeLabel: "10:05")
         ]
     }
 
@@ -483,6 +511,31 @@ enum APIServiceError: LocalizedError {
             return "Sai tài khoản demo. Dùng `demo / 123456` để đăng nhập."
         case .invalidOrder(let message):
             return message
+        }
+    }
+}
+
+enum AppRole: String, CaseIterable, Identifiable {
+    case warehouseStaff
+    case manager
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .warehouseStaff:
+            return "Warehouse Staff"
+        case .manager:
+            return "Manager"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .warehouseStaff:
+            return "Tác nghiệp kho"
+        case .manager:
+            return "Điều hành và duyệt"
         }
     }
 }
@@ -679,6 +732,214 @@ struct DemoSalesOrder: Identifiable {
     let priority: OrderPriority
     let notes: String
     let items: [SalesOrderItem]
+    let isOfflinePending: Bool
+}
+
+struct OfflineSalesOrderRecord: Codable, Identifiable {
+    let id: UUID
+    let orderNumber: String
+    let customerName: String
+    let projectName: String
+    let referenceCode: String
+    let createdDate: Date
+    let totalAmount: Double
+    let totalUnits: Int
+    let itemCount: Int
+    let priority: String
+    let notes: String
+
+    func asDemoSalesOrder() -> DemoSalesOrder {
+        DemoSalesOrder(
+            orderNumber: orderNumber,
+            customerName: customerName,
+            projectName: projectName,
+            referenceCode: referenceCode,
+            createdDate: createdDate,
+            totalAmount: totalAmount,
+            totalUnits: totalUnits,
+            status: .draft,
+            itemCount: itemCount,
+            priority: OrderPriority(rawValue: priority) ?? .normal,
+            notes: notes,
+            items: [],
+            isOfflinePending: true
+        )
+    }
+}
+
+final class OfflineOrderQueueStore {
+    static let shared = OfflineOrderQueueStore()
+
+    private let storageKey = "offline_order_queue"
+
+    private init() { }
+
+    func loadRecords() -> [OfflineSalesOrderRecord] {
+        guard
+            let data = UserDefaults.standard.data(forKey: storageKey),
+            let records = try? JSONDecoder().decode([OfflineSalesOrderRecord].self, from: data)
+        else {
+            return []
+        }
+
+        return records
+    }
+
+    func enqueue(
+        customerName: String,
+        projectName: String,
+        referenceCode: String,
+        createdDate: Date,
+        priority: OrderPriority,
+        notes: String,
+        items: [SalesOrderItem]
+    ) -> OfflineSalesOrderRecord {
+        let record = OfflineSalesOrderRecord(
+            id: UUID(),
+            orderNumber: "OFF-\(Int.random(in: 2000 ... 8999))",
+            customerName: customerName,
+            projectName: projectName,
+            referenceCode: referenceCode,
+            createdDate: createdDate,
+            totalAmount: items.reduce(0) { $0 + $1.lineTotal },
+            totalUnits: items.reduce(0) { $0 + $1.quantity },
+            itemCount: items.count,
+            priority: priority.rawValue,
+            notes: notes
+        )
+
+        var records = loadRecords()
+        records.insert(record, at: 0)
+        save(records)
+        return record
+    }
+
+    func removeAll() {
+        UserDefaults.standard.removeObject(forKey: storageKey)
+    }
+
+    func syncAll() async throws -> [DemoSalesOrder] {
+        let records = loadRecords()
+        guard !records.isEmpty else { return [] }
+
+        try await Task.sleep(for: .milliseconds(750))
+        removeAll()
+        return records.map { record in
+            DemoSalesOrder(
+                orderNumber: "SO-\(Int.random(in: 9100 ... 9999))",
+                customerName: record.customerName,
+                projectName: record.projectName,
+                referenceCode: record.referenceCode,
+                createdDate: Date(),
+                totalAmount: record.totalAmount,
+                totalUnits: record.totalUnits,
+                status: .processing,
+                itemCount: record.itemCount,
+                priority: OrderPriority(rawValue: record.priority) ?? .normal,
+                notes: "\(record.notes) • Đã sync từ offline queue",
+                items: [],
+                isOfflinePending: false
+            )
+        }
+    }
+
+    private func save(_ records: [OfflineSalesOrderRecord]) {
+        guard let data = try? JSONEncoder().encode(records) else { return }
+        UserDefaults.standard.set(data, forKey: storageKey)
+    }
+}
+
+struct StoredSalesOrderDraft: Codable {
+    let customerName: String
+    let projectName: String
+    let referenceCode: String
+    let deliveryDate: Date
+    let priority: String
+    let notes: String
+    let items: [StoredSalesOrderDraftItem]
+    let savedAt: Date
+}
+
+struct StoredSalesOrderDraftItem: Codable {
+    let productCode: String
+    let detailCode: String
+    let promoCode: String?
+    let quantity: Int
+}
+
+final class SalesOrderDraftStore {
+    static let shared = SalesOrderDraftStore()
+
+    private let storageKey = "pending_sales_order_draft"
+
+    private init() { }
+
+    func saveDraft(
+        customerName: String,
+        projectName: String,
+        referenceCode: String,
+        deliveryDate: Date,
+        priority: OrderPriority,
+        notes: String,
+        items: [SalesOrderItem]
+    ) {
+        let draft = StoredSalesOrderDraft(
+            customerName: customerName,
+            projectName: projectName,
+            referenceCode: referenceCode,
+            deliveryDate: deliveryDate,
+            priority: priority.rawValue,
+            notes: notes,
+            items: items.map {
+                StoredSalesOrderDraftItem(
+                    productCode: $0.product.code,
+                    detailCode: $0.detail.code,
+                    promoCode: $0.promoCode?.code,
+                    quantity: $0.quantity
+                )
+            },
+            savedAt: Date()
+        )
+
+        guard let data = try? JSONEncoder().encode(draft) else { return }
+        UserDefaults.standard.set(data, forKey: storageKey)
+    }
+
+    func loadDraft() -> StoredSalesOrderDraft? {
+        guard
+            let data = UserDefaults.standard.data(forKey: storageKey),
+            let draft = try? JSONDecoder().decode(StoredSalesOrderDraft.self, from: data)
+        else {
+            return nil
+        }
+
+        return draft
+    }
+
+    func clearDraft() {
+        UserDefaults.standard.removeObject(forKey: storageKey)
+    }
+}
+
+@MainActor
+@Observable
+final class ConnectivityMonitor {
+    static let shared = ConnectivityMonitor()
+
+    var isConnected = true
+
+    private let monitor = NWPathMonitor()
+    private let queue = DispatchQueue(label: "TQG.ERPAppMobile.NetworkMonitor")
+
+    private init() {
+        monitor.pathUpdateHandler = { path in
+            let isSatisfied = path.status == .satisfied
+            Task { @MainActor in
+                ConnectivityMonitor.shared.isConnected = isSatisfied
+            }
+        }
+        monitor.start(queue: queue)
+    }
 }
 
 enum DemoSalesOrderStatus: String {
@@ -788,6 +1049,87 @@ struct CustomerOrderSnapshot: Identifiable {
     let statusTitle: String
 }
 
+struct InventoryStockItem: Identifiable {
+    let id = UUID()
+    let code: String
+    let name: String
+    let warehouse: String
+    let availableQuantity: Int
+    let reorderPoint: Int
+    let unit: String
+    let status: InventoryStockStatus
+    let lastUpdated: String
+    let note: String
+}
+
+enum InventoryStockStatus {
+    case healthy
+    case warning
+    case critical
+
+    var title: String {
+        switch self {
+        case .healthy:
+            return "Ổn định"
+        case .warning:
+            return "Sắp thiếu"
+        case .critical:
+            return "Thiếu gấp"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .healthy:
+            return Color(red: 0.17, green: 0.61, blue: 0.39)
+        case .warning:
+            return Color(red: 0.92, green: 0.54, blue: 0.15)
+        case .critical:
+            return Color(red: 0.82, green: 0.24, blue: 0.18)
+        }
+    }
+}
+
+struct WarehouseTransaction: Identifiable {
+    let id = UUID()
+    let documentNumber: String
+    let title: String
+    let type: WarehouseTransactionType
+    let fromWarehouse: String
+    let toWarehouse: String
+    let lineCount: Int
+    let operatorName: String
+    let timeLabel: String
+}
+
+enum WarehouseTransactionType {
+    case receipt
+    case issue
+    case transfer
+
+    var title: String {
+        switch self {
+        case .receipt:
+            return "Nhập kho"
+        case .issue:
+            return "Xuất kho"
+        case .transfer:
+            return "Chuyển kho"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .receipt:
+            return Color(red: 0.17, green: 0.61, blue: 0.39)
+        case .issue:
+            return Color(red: 0.82, green: 0.24, blue: 0.18)
+        case .transfer:
+            return Color(red: 0.05, green: 0.41, blue: 0.61)
+        }
+    }
+}
+
 enum OrderPriority: String, CaseIterable, Identifiable {
     case normal
     case urgent
@@ -803,6 +1145,61 @@ enum OrderPriority: String, CaseIterable, Identifiable {
             return "Gấp"
         case .strategic:
             return "Chiến lược"
+        }
+    }
+
+    var sortRank: Int {
+        switch self {
+        case .urgent:
+            return 0
+        case .strategic:
+            return 1
+        case .normal:
+            return 2
+        }
+    }
+
+    var highlightTitle: String {
+        switch self {
+        case .urgent:
+            return "Ưu tiên xử lý"
+        case .strategic:
+            return "Khách hàng trọng điểm"
+        case .normal:
+            return "Theo kế hoạch"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .urgent:
+            return Color(red: 0.84, green: 0.24, blue: 0.18)
+        case .strategic:
+            return Color(red: 0.92, green: 0.54, blue: 0.15)
+        case .normal:
+            return Color(red: 0.05, green: 0.41, blue: 0.61)
+        }
+    }
+
+    var accentBackground: Color {
+        switch self {
+        case .urgent:
+            return Color(red: 1.0, green: 0.94, blue: 0.93)
+        case .strategic:
+            return Color(red: 1.0, green: 0.97, blue: 0.91)
+        case .normal:
+            return Color(red: 0.97, green: 0.98, blue: 1.0)
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .urgent:
+            return "bolt.fill"
+        case .strategic:
+            return "star.fill"
+        case .normal:
+            return "calendar"
         }
     }
 }
